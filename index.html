@@ -1,0 +1,666 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Luxurious Interactive Christmas Tree</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@400;700&family=Tangerine:wght@700&display=swap" rel="stylesheet">
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #000500;
+            background: radial-gradient(circle at center, #021a0f 0%, #000000 100%);
+            font-family: 'Cinzel', serif;
+            color: #d4af37;
+            cursor: crosshair;
+            user-select: none;
+        }
+
+        #ui-layer {
+            position: absolute;
+            bottom: 40px;
+            left: 0;
+            width: 100%;
+            text-align: center;
+            pointer-events: none;
+            z-index: 5;
+            transition: opacity 0.5s;
+        }
+
+        .title {
+            font-size: 1.5rem;
+            color: #d4af37;
+            text-transform: uppercase;
+            letter-spacing: 0.3em;
+            margin-bottom: 10px;
+            text-shadow: 0 0 15px rgba(212, 175, 55, 0.5);
+        }
+
+        .instruction {
+            font-family: 'Times New Roman', serif;
+            font-style: italic;
+            font-size: 1.1rem;
+            color: rgba(255, 255, 255, 0.7);
+            margin: 5px;
+            text-shadow: 0 0 8px rgba(0, 0, 0, 0.9);
+            line-height: 1.5;
+        }
+
+        .state-indicator {
+            font-size: 1.2rem;
+            color: #FFD700;
+            margin-top: 15px;
+            font-weight: bold;
+            text-shadow: 0 0 10px rgba(255, 215, 0, 0.7);
+        }
+
+        .click-hint {
+            position: absolute;
+            border: 1px solid #d4af37;
+            border-radius: 50%;
+            width: 20px;
+            height: 20px;
+            transform: translate(-50%, -50%);
+            animation: ripple 0.6s linear forwards;
+            pointer-events: none;
+            z-index: 10;
+        }
+
+        @keyframes ripple {
+            0% { transform: translate(-50%, -50%) scale(1); opacity: 1; }
+            100% { transform: translate(-50%, -50%) scale(4); opacity: 0; }
+        }
+
+        #loading {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: #d4af37;
+            font-size: 1.2rem;
+            text-align: center;
+            z-index: 100;
+        }
+    </style>
+</head>
+<body>
+    <div id="ui-layer">
+        <div class="title">Interactive Particle Christmas</div>
+        <div class="instruction">Move Mouse to Float | Click to Change Shape</div>
+        <div class="instruction">State: <span id="state-text">Christmas Tree</span></div>
+        <div class="instruction">Click Cycle: Tree → Text → Heart → Explode → Tree</div>
+    </div>
+    
+    <div id="loading">Loading Christmas Magic...</div>
+    <div id="canvas-container"></div>
+
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+                "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+            }
+        }
+    </script>
+    
+    <script type="module">
+        import * as THREE from 'three';
+        import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+        import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+        import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+
+        // --- Configuration ---
+        const PARTICLE_COUNT = 10000; // 增加粒子数量
+        const SNOW_COUNT = 2500;
+        
+        const COLORS = {
+            emerald: new THREE.Color(0x046307),
+            darkGreen: new THREE.Color(0x012e03),
+            trunk: new THREE.Color(0x4a3728),
+            gold: new THREE.Color(0xFFD700),
+            red: new THREE.Color(0xFF0033),
+            blue: new THREE.Color(0x0066FF),
+            white: new THREE.Color(0xFFFFFF)
+        };
+
+        // --- State Management ---
+        const state = {
+            mode: 'tree', // tree, text, heart, explode
+            mousePosition: new THREE.Vector3(0, 0, 0),
+            targetMousePosition: new THREE.Vector3(0, 0, 0),
+            time: 0,
+            clickCounter: 0 // 0:tree, 1:text, 2:heart, 3:explode, then back to 0
+        };
+
+        // --- Init Scene ---
+        const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        renderer.toneMapping = THREE.ReinhardToneMapping;
+        renderer.toneMappingExposure = 1.2;
+        document.getElementById('canvas-container').appendChild(renderer.domElement);
+
+        const scene = new THREE.Scene();
+        scene.fog = new THREE.FogExp2(0x000500, 0.015);
+        
+        const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000);
+        camera.position.set(0, 0, 22);
+
+        // --- Post Processing (Bloom) ---
+        const renderScene = new RenderPass(scene, camera);
+        const bloomPass = new UnrealBloomPass(
+            new THREE.Vector2(window.innerWidth, window.innerHeight), 
+            1.6, 0.4, 0.85
+        );
+        bloomPass.threshold = 0.1;
+        bloomPass.strength = 1.6;
+        bloomPass.radius = 0.7;
+        
+        const composer = new EffectComposer(renderer);
+        composer.addPass(renderScene);
+        composer.addPass(bloomPass);
+
+        // --- Particle System ---
+        const geometry = new THREE.BufferGeometry();
+        const positions = new Float32Array(PARTICLE_COUNT * 3);
+        const colors = new Float32Array(PARTICLE_COUNT * 3);
+        const sizes = new Float32Array(PARTICLE_COUNT);
+        const targetPositions = new Float32Array(PARTICLE_COUNT * 3);
+
+        // Initialize particles
+        for (let i = 0; i < PARTICLE_COUNT; i++) {
+            const x = (Math.random() - 0.5) * 30;
+            const y = (Math.random() - 0.5) * 30;
+            const z = (Math.random() - 0.5) * 20;
+            
+            positions[i*3] = x;
+            positions[i*3+1] = y;
+            positions[i*3+2] = z;
+            
+            targetPositions[i*3] = x;
+            targetPositions[i*3+1] = y;
+            targetPositions[i*3+2] = z;
+            
+            sizes[i] = Math.random();
+        }
+
+        geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+        geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+        geometry.setAttribute('size', new THREE.BufferAttribute(sizes, 1));
+
+        // Shader Material
+        const material = new THREE.ShaderMaterial({
+            uniforms: {
+                pointTexture: { 
+                    value: new THREE.TextureLoader().load('https://threejs.org/examples/textures/sprites/spark1.png') 
+                },
+                uTime: { value: 0 },
+                uPixelRatio: { value: renderer.getPixelRatio() },
+                uMouseEffect: { value: 0.0 }
+            },
+            vertexShader: `
+                attribute float size;
+                attribute vec3 color;
+                varying vec3 vColor;
+                uniform float uTime;
+                uniform float uPixelRatio;
+                uniform float uMouseEffect;
+                
+                void main() {
+                    vColor = color;
+                    vec3 pos = position;
+                    
+                    // Wind/Breath effect
+                    float wave = sin(uTime * 1.5 + pos.y * 0.2) * 0.08;
+                    pos.x += wave;
+                    
+                    // Mouse interaction effect
+                    float mouseWave = sin(uTime * 3.0 + pos.x * 0.3 + pos.y * 0.2) * uMouseEffect * 0.3;
+                    pos.y += mouseWave;
+                    
+                    vec4 mvPosition = modelViewMatrix * vec4(pos, 1.0);
+                    gl_PointSize = size * (220.0 / -mvPosition.z) * uPixelRatio;
+                    gl_Position = projectionMatrix * mvPosition;
+                }
+            `,
+            fragmentShader: `
+                uniform sampler2D pointTexture;
+                varying vec3 vColor;
+                
+                void main() {
+                    vec4 texColor = texture2D(pointTexture, gl_PointCoord);
+                    gl_FragColor = vec4(vColor, 1.0) * texColor;
+                    
+                    // Add glow effect
+                    float alpha = texColor.a;
+                    float glow = smoothstep(0.0, 0.5, texColor.r);
+                    gl_FragColor.rgb += vColor * glow * 0.3;
+                    
+                    if (gl_FragColor.a < 0.15) discard;
+                }
+            `,
+            depthWrite: false,
+            blending: THREE.AdditiveBlending,
+            transparent: true
+        });
+
+        const particleSystem = new THREE.Points(geometry, material);
+        scene.add(particleSystem);
+
+        // --- Snow System ---
+        const snowGeo = new THREE.BufferGeometry();
+        const snowPos = new Float32Array(SNOW_COUNT * 3);
+        for(let i = 0; i < SNOW_COUNT; i++) {
+            snowPos[i*3] = (Math.random() - 0.5) * 60;
+            snowPos[i*3+1] = (Math.random() - 0.5) * 40 + 15;
+            snowPos[i*3+2] = (Math.random() - 0.5) * 40;
+        }
+        snowGeo.setAttribute('position', new THREE.BufferAttribute(snowPos, 3));
+        
+        const snowMat = new THREE.PointsMaterial({
+            color: 0xffffff,
+            size: 0.18,
+            transparent: true,
+            opacity: 0.8,
+            blending: THREE.AdditiveBlending,
+            map: new THREE.TextureLoader().load('https://threejs.org/examples/textures/sprites/snowflake2.png')
+        });
+        
+        const snowSystem = new THREE.Points(snowGeo, snowMat);
+        scene.add(snowSystem);
+
+        // --- Helper Functions ---
+        function setColor(index, color) {
+            colors[index*3] = color.r;
+            colors[index*3+1] = color.g;
+            colors[index*3+2] = color.b;
+        }
+
+        function updateAttributes() {
+            geometry.attributes.color.needsUpdate = true;
+            geometry.attributes.size.needsUpdate = true;
+        }
+
+        function updateStateText() {
+            const stateText = document.getElementById('state-text');
+            const states = {
+                'tree': 'Christmas Tree',
+                'text': 'Merry Christmas Text',
+                'heart': '3D Heart',
+                'explode': 'Explosion'
+            };
+            stateText.textContent = states[state.mode];
+            stateText.style.color = state.mode === 'explode' ? '#FF3333' : 
+                                  state.mode === 'heart' ? '#FF66AA' :
+                                  state.mode === 'text' ? '#FFD700' : '#4CAF50';
+        }
+
+        // --- Shape Functions ---
+        
+        // 1. Christmas Tree
+        function generateTreeTargets() {
+            let i = 0;
+            const treeHeight = 15;
+            const treeRadius = 7;
+            const leafCount = Math.floor(PARTICLE_COUNT * 0.82); // 82% for leaves
+            
+            // Tree leaves (cone shape)
+            for (; i < leafCount; i++) {
+                const percent = i / leafCount;
+                const y = treeHeight/2 - percent * treeHeight;
+                const r = percent * treeRadius;
+                const theta = Math.random() * Math.PI * 2 * 12; // More spirals
+                
+                // Cone shape with volume
+                const rVol = r * Math.sqrt(Math.random()); 
+                targetPositions[i*3] = rVol * Math.cos(theta);
+                targetPositions[i*3+1] = y;
+                targetPositions[i*3+2] = rVol * Math.sin(theta);
+                
+                // Ornaments (12% chance)
+                const isOrnament = Math.random() > 0.88;
+                if(isOrnament) {
+                    const rand = Math.random();
+                    if(rand < 0.3) setColor(i, COLORS.red);
+                    else if(rand < 0.6) setColor(i, COLORS.gold);
+                    else if(rand < 0.8) setColor(i, COLORS.blue);
+                    else setColor(i, COLORS.white);
+                    sizes[i] = Math.random() * 0.8 + 0.6;
+                } else {
+                    // Green gradient
+                    const greenColor = COLORS.emerald.clone().lerp(
+                        COLORS.darkGreen, 
+                        Math.pow(Math.random(), 1.5)
+                    );
+                    setColor(i, greenColor);
+                    sizes[i] = Math.random() * 0.4 + 0.15;
+                }
+            }
+            
+            // Tree trunk (remaining particles)
+            const trunkCount = PARTICLE_COUNT - i;
+            for (let j = 0; j < trunkCount; j++, i++) {
+                const r = Math.random() * 1.0;
+                const y = -treeHeight/2 - Math.random() * 3.0;
+                const theta = Math.random() * Math.PI * 2;
+                
+                targetPositions[i*3] = r * Math.cos(theta);
+                targetPositions[i*3+1] = y;
+                targetPositions[i*3+2] = r * Math.sin(theta);
+                
+                setColor(i, COLORS.trunk);
+                sizes[i] = 0.35 + Math.random() * 0.2;
+            }
+            
+            state.mode = 'tree';
+            updateAttributes();
+            updateStateText();
+            document.getElementById('loading').style.display = 'none';
+        }
+
+        // 2. Improved "Merry Christmas" Text
+        const textCanvas = document.createElement('canvas');
+        const ctx = textCanvas.getContext('2d');
+        textCanvas.width = 800;
+        textCanvas.height = 200;
+        let textPoints = [];
+        
+        function initText() {
+            ctx.fillStyle = '#000000';
+            ctx.fillRect(0, 0, 800, 200);
+            
+            // 使用更大的字体和更宽的间距确保文字完整显示
+            ctx.font = 'bold 80px "Cinzel"';
+            ctx.fillStyle = '#ffffff';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText("Merry Christmas", 400, 100);
+            
+            // 获取像素数据
+            const imageData = ctx.getImageData(0, 0, 800, 200);
+            const data = imageData.data;
+            textPoints = [];
+            
+            // 更密集的采样确保文字完整
+            for (let y = 0; y < 200; y += 1.5) {
+                for (let x = 0; x < 800; x += 1.5) {
+                    const idx = (Math.floor(y) * 800 + Math.floor(x)) * 4;
+                    if (data[idx] > 128) {
+                        textPoints.push({
+                            x: (x - 400) * 0.04, // 调整缩放比例
+                            y: -(y - 100) * 0.04
+                        });
+                    }
+                }
+            }
+            
+            console.log(`Text points generated: ${textPoints.length}`);
+        }
+        
+        initText();
+        
+        function generateTextTargets() {
+            // 分配粒子到文字
+            for (let i = 0; i < PARTICLE_COUNT; i++) {
+                if (i < textPoints.length) { 
+                    const p = textPoints[i];
+                    targetPositions[i*3] = p.x + (Math.random()-0.5)*0.05;
+                    targetPositions[i*3+1] = p.y + (Math.random()-0.5)*0.05;
+                    targetPositions[i*3+2] = (Math.random()-0.5) * 0.3;
+                    
+                    // 金色到白色的渐变
+                    const colorMix = Math.random();
+                    const textColor = colorMix < 0.7 ? 
+                        COLORS.gold : 
+                        COLORS.gold.clone().lerp(COLORS.white, Math.random());
+                    setColor(i, textColor);
+                    sizes[i] = 0.5 + Math.random() * 0.3;
+                } else {
+                    // 重复使用文字点，确保所有粒子都有位置
+                    const p = textPoints[i % textPoints.length];
+                    const offset = Math.floor(i / textPoints.length) * 0.1;
+                    
+                    targetPositions[i*3] = p.x + (Math.random()-0.5)*0.05 + offset;
+                    targetPositions[i*3+1] = p.y + (Math.random()-0.5)*0.05;
+                    targetPositions[i*3+2] = (Math.random()-0.5) * 0.5;
+                    
+                    // 不同层的颜色变化
+                    const layer = Math.floor(i / textPoints.length);
+                    const layerColor = layer % 3 === 0 ? COLORS.gold :
+                                      layer % 3 === 1 ? COLORS.red :
+                                      COLORS.blue;
+                    setColor(i, layerColor.clone().lerp(COLORS.white, Math.random()*0.3));
+                    sizes[i] = 0.4 + Math.random() * 0.3;
+                }
+            }
+            
+            state.mode = 'text';
+            updateAttributes();
+            updateStateText();
+        }
+
+        // 3. Improved 3D Heart
+        function generateHeartTargets() {
+            // 改进的心形公式，粒子分布更均匀
+            for (let i = 0; i < PARTICLE_COUNT; i++) {
+                // 参数化心形，更均匀的采样
+                const t = Math.random() * Math.PI * 2;
+                const r = Math.sqrt(Math.random()); // 均匀分布
+                
+                // 3D心形公式
+                const x = 16 * Math.pow(Math.sin(t), 3);
+                const y = 13 * Math.cos(t) - 5 * Math.cos(2*t) - 2 * Math.cos(3*t) - Math.cos(4*t);
+                const z = Math.sin(t * 2) * 2; // 添加深度
+                
+                const scale = 0.5;
+                targetPositions[i*3] = x * scale * r + (Math.random()-0.5)*0.2;
+                targetPositions[i*3+1] = y * scale * r + 1.5; 
+                targetPositions[i*3+2] = z * scale * r * 0.7 + (Math.random()-0.5)*0.5;
+                
+                // 红色到粉色的渐变，中心更亮
+                const distFromCenter = Math.sqrt(x*x + y*y) * scale;
+                const colorFactor = Math.min(1.0, distFromCenter / 8.0);
+                
+                const heartColor = new THREE.Color().lerpColors(
+                    new THREE.Color(0xFF3366), // 亮红
+                    new THREE.Color(0xFF99CC), // 粉红
+                    colorFactor * 0.7
+                );
+                
+                // 添加一些金色亮点
+                if (Math.random() > 0.85) {
+                    heartColor.lerp(COLORS.gold, 0.6);
+                }
+                
+                setColor(i, heartColor);
+                sizes[i] = 0.5 + Math.random() * 0.4;
+            }
+            
+            state.mode = 'heart';
+            updateAttributes();
+            updateStateText();
+        }
+
+        // 4. Explosion
+        function generateExplodeTargets() {
+            for (let i = 0; i < PARTICLE_COUNT; i++) {
+                // 球形爆炸，粒子向外扩散
+                const r = 5 + Math.random() * 25;
+                const theta = Math.random() * Math.PI * 2;
+                const phi = Math.acos(2 * Math.random() - 1);
+                
+                targetPositions[i*3] = r * Math.sin(phi) * Math.cos(theta);
+                targetPositions[i*3+1] = r * Math.sin(phi) * Math.sin(theta);
+                targetPositions[i*3+2] = r * Math.cos(phi);
+                
+                // 爆炸颜色：金色 -> 红色 -> 白色
+                const colorRand = Math.random();
+                let explodeColor;
+                if (colorRand < 0.4) {
+                    explodeColor = COLORS.gold;
+                } else if (colorRand < 0.7) {
+                    explodeColor = COLORS.red;
+                } else {
+                    explodeColor = COLORS.white;
+                }
+                
+                // 根据距离添加渐变
+                explodeColor = explodeColor.clone().lerp(
+                    COLORS.white, 
+                    Math.min(1.0, r / 20)
+                );
+                
+                setColor(i, explodeColor);
+                sizes[i] = 0.3 + Math.random() * 0.4;
+            }
+            
+            state.mode = 'explode';
+            updateAttributes();
+            updateStateText();
+        }
+
+        // --- Interaction Logic ---
+        
+        // Mouse Move
+        window.addEventListener('mousemove', (e) => {
+            const mouseX = (e.clientX / window.innerWidth) * 2 - 1;
+            const mouseY = -(e.clientY / window.innerHeight) * 2 + 1;
+            
+            const vector = new THREE.Vector3(mouseX, mouseY, 0.5);
+            vector.unproject(camera);
+            const dir = vector.sub(camera.position).normalize();
+            const distance = -camera.position.z / dir.z;
+            const pos = camera.position.clone().add(dir.multiplyScalar(distance));
+            
+            state.targetMousePosition.copy(pos);
+            state.targetMousePosition.x *= 0.7;
+            state.targetMousePosition.y *= 0.7;
+            state.targetMousePosition.z *= 0.5;
+            
+            // 鼠标互动效果
+            material.uniforms.uMouseEffect.value = 0.5;
+        });
+
+        // Mouse Leave
+        window.addEventListener('mouseout', () => {
+            material.uniforms.uMouseEffect.value = 0.0;
+        });
+
+        // Click Logic - 循环状态
+        window.addEventListener('click', (e) => {
+            // 点击反馈动画
+            const ripple = document.createElement('div');
+            ripple.className = 'click-hint';
+            ripple.style.left = e.clientX + 'px';
+            ripple.style.top = e.clientY + 'px';
+            document.body.appendChild(ripple);
+            setTimeout(() => ripple.remove(), 600);
+            
+            // 状态循环
+            state.clickCounter = (state.clickCounter + 1) % 4;
+            
+            switch(state.clickCounter) {
+                case 0:
+                    generateTreeTargets();
+                    break;
+                case 1:
+                    generateTextTargets();
+                    break;
+                case 2:
+                    generateHeartTargets();
+                    break;
+                case 3:
+                    generateExplodeTargets();
+                    break;
+            }
+        });
+
+        // Initialize with Tree
+        generateTreeTargets();
+
+        // --- Animation Loop ---
+        const clock = new THREE.Clock();
+        
+        function animate() {
+            requestAnimationFrame(animate);
+            const dt = clock.getDelta();
+            state.time += dt;
+            
+            // Update uniforms
+            material.uniforms.uTime.value = state.time;
+            
+            // Smooth mouse follow
+            state.mousePosition.lerp(state.targetMousePosition, 0.05);
+            
+            // Gradually reduce mouse effect
+            if (material.uniforms.uMouseEffect.value > 0) {
+                material.uniforms.uMouseEffect.value *= 0.95;
+            }
+            
+            // Particle movement to target positions
+            const posArr = geometry.attributes.position.array;
+            const speed = state.mode === 'explode' ? 0.12 : 
+                         state.mode === 'heart' ? 0.06 : 0.04;
+            
+            for (let i = 0; i < PARTICLE_COUNT; i++) {
+                const tx = targetPositions[i*3] + state.mousePosition.x;
+                const ty = targetPositions[i*3+1] + state.mousePosition.y;
+                const tz = targetPositions[i*3+2] + state.mousePosition.z;
+                
+                posArr[i*3] += (tx - posArr[i*3]) * speed;
+                posArr[i*3+1] += (ty - posArr[i*3+1]) * speed;
+                posArr[i*3+2] += (tz - posArr[i*3+2]) * speed;
+            }
+            geometry.attributes.position.needsUpdate = true;
+            
+            // Snow animation
+            const snowPosArr = snowGeo.attributes.position.array;
+            for(let i = 0; i < SNOW_COUNT; i++) {
+                snowPosArr[i*3+1] -= 0.05;
+                snowPosArr[i*3] += Math.sin(state.time * 0.5 + snowPosArr[i*3+1] * 0.05) * 0.03;
+                
+                if (snowPosArr[i*3+1] < -25) {
+                    snowPosArr[i*3+1] = 25;
+                    snowPosArr[i*3] = (Math.random() - 0.5) * 60;
+                    snowPosArr[i*3+2] = (Math.random() - 0.5) * 40;
+                }
+            }
+            snowGeo.attributes.position.needsUpdate = true;
+            
+            composer.render();
+        }
+        
+        animate();
+
+        // Resize handling
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            composer.setSize(window.innerWidth, window.innerHeight);
+            
+            // Update text canvas size on resize
+            textCanvas.width = Math.min(800, window.innerWidth);
+            textCanvas.height = Math.min(200, window.innerHeight * 0.2);
+            initText();
+        });
+
+        // Hide loading text after a short delay
+        setTimeout(() => {
+            document.getElementById('loading').style.opacity = '0';
+            setTimeout(() => {
+                document.getElementById('loading').style.display = 'none';
+            }, 500);
+        }, 1500);
+    </script>
+</body>
+</html>
